@@ -1,0 +1,213 @@
+<div class="app-shell" [class.light-theme]="ui.theme === 'light'" [class.dark-theme]="ui.theme === 'dark'" *ngIf="state$ | async as s">
+  <header class="topbar">
+    <div class="brand-area">
+      <div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+      <div class="brand-copy">
+        <strong>SDRAM <span>LAB</span></strong>
+        <small>Memory Controller Simulator</small>
+      </div>
+      <div class="top-separator"></div>
+      <div class="transport-controls">
+        <button class="icon-button primary-play" type="button" (click)="onPlayPause()" [title]="s.isRunning ? 'Pause simulation' : 'Start simulation'">
+          <span *ngIf="!s.isRunning">▶</span><span *ngIf="s.isRunning">Ⅱ</span>
+        </button>
+        <button class="icon-button" type="button" (click)="s.step()" [disabled]="s.isRunning" title="Single clock step">▹</button>
+        <button class="icon-button" type="button" (click)="s.stepToNextEvent()" [disabled]="s.isRunning" title="Step to next event">»</button>
+        <button class="icon-button" type="button" (click)="s.reset()" title="Reset simulation">↺</button>
+      </div>
+    </div>
+
+    <div class="header-configs">
+      <label class="config-chip"><span>CLK</span><select [(ngModel)]="clockSelection" (ngModelChange)="setClock($event)"><option *ngFor="let option of clockOptions" [value]="option">{{ option }} MHz</option></select></label>
+      <label class="config-chip"><span>SPEED</span><select [(ngModel)]="speedSelection" (ngModelChange)="setSpeed($event)"><option *ngFor="let option of speedOptions" [value]="option">{{ option }}×</option></select></label>
+      <label class="config-chip"><span>BURST</span><select [(ngModel)]="burstSelection" (ngModelChange)="setBurst($event)"><option *ngFor="let option of burstOptions" [value]="option">{{ option }}</option></select></label>
+      <label class="config-chip cas-chip"><span>CAS LATENCY</span><select [(ngModel)]="casSelection" (ngModelChange)="setCas($event)"><option *ngFor="let option of casOptions" [value]="option">CL {{ option }}</option></select></label>
+    </div>
+
+    <div class="header-right">
+      <div class="live-status">
+        <span class="tick-label">TICK</span><strong>{{ s.tick }}</strong>
+        <span class="status-divider"></span>
+        <span class="fsm-label">FSM</span><b class="fsm-pill" [ngClass]="'fsm-' + s.fsmState.toLowerCase()">{{ s.fsmState }}</b>
+      </div>
+      <div class="view-switcher" aria-label="View mode">
+        <button type="button" [class.active]="ui.viewMode === 'standard'" (click)="uiStore.setViewMode('standard')" title="Standard circuit view">▦</button>
+        <button type="button" [class.active]="ui.viewMode === 'circuit'" (click)="uiStore.setViewMode('circuit')" title="Detailed circuit view">⌘</button>
+        <button type="button" [class.active]="ui.viewMode === 'waveform'" (click)="uiStore.setViewMode('waveform')" title="Waveform view">〽</button>
+        <button type="button" [class.active]="ui.viewMode === 'debugger'" (click)="uiStore.setViewMode('debugger')" title="Lifecycle debugger">⌕</button>
+      </div>
+      <button class="icon-button subtle" type="button" (click)="uiStore.toggleTheme()" [title]="ui.theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'">{{ ui.theme === 'dark' ? '☼' : '☾' }}</button>
+      <button class="icon-button subtle refresh-button" type="button" (click)="openRefreshDialog()" [disabled]="s.tick !== 0" title="Refresh configuration (available after reset)">⟳</button>
+      <button class="icon-button subtle" type="button" (click)="uiStore.toggleLeftPanel()" title="Toggle control panel">☰</button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <aside class="left-panel" *ngIf="!ui.leftPanelCollapsed" [style.width.px]="ui.leftPanelWidth">
+      <div class="panel-heading"><div><span class="eyebrow">INTERACTION</span><h2>Controller Console</h2></div><span class="panel-live-dot"></span></div>
+
+      <section class="control-section">
+        <div class="section-title"><span class="section-icon cpu-icon">▣</span><span>CPU STATUS</span><span class="section-meta">LIVE</span></div>
+        <div class="cpu-state-row"><span>Processor state</span><b class="state-badge" [ngClass]="'cpu-' + s.cpuState.toLowerCase()">{{ s.cpuState }}</b></div>
+        <div class="status-line" *ngIf="s.currentAddress"><span>Current address</span><code>0x{{ toHex(s.currentAddress.fullAddress, 3) }}</code></div>
+        <div class="status-line" *ngIf="s.currentAddress"><span>Bank / Row / Col</span><code>B{{ s.currentAddress.bank }} · R{{ s.currentAddress.row }} · C{{ s.currentAddress.column }}</code></div>
+        <div class="read-result" *ngIf="s.lastReadData !== null"><span>LAST READ DATA</span><strong>0x{{ toHex(s.lastReadData, 2) }}</strong><small>{{ s.lastReadData }} decimal</small></div>
+        <div class="error-message" *ngIf="s.errors.length">{{ s.errors[s.errors.length - 1].message }}<button type="button" (click)="s.clearErrors()" aria-label="Clear errors">×</button></div>
+      </section>
+
+      <section class="control-section">
+        <div class="section-title"><span class="section-icon address-icon">⌖</span><span>ADDRESS SELECTOR</span><span class="section-meta">10-BIT</span></div>
+        <div class="field-label">Memory bank</div>
+        <div class="bank-picker">
+          <button *ngFor="let bank of banks" type="button" [class.selected]="selectedBank === bank" (click)="setBank(bank)">B{{ bank }}</button>
+        </div>
+        <div class="range-control"><label for="row-range">Row address <b>{{ selectedRow.toString().padStart(2, '0') }}</b></label><input id="row-range" type="range" min="0" max="15" [ngModel]="selectedRow" (ngModelChange)="setRow($event)"></div>
+        <div class="range-control"><label for="col-range">Column address <b>{{ selectedColumn.toString().padStart(2, '0') }}</b></label><input id="col-range" type="range" min="0" max="15" [ngModel]="selectedColumn" (ngModelChange)="setColumn($event)"></div>
+        <div class="address-preview"><span>LINEAR ADDRESS</span><strong>0x{{ toHex(linearAddress(), 3) }}</strong></div>
+        <div class="quick-addresses"><button *ngFor="let address of quickAddresses" type="button" (click)="selectQuickAddress(address)">0x{{ toHex(address, 3) }}</button></div>
+      </section>
+
+      <section class="control-section">
+        <div class="section-title"><span class="section-icon data-icon">⌁</span><span>WRITE DATA</span><span class="section-meta">8-BIT</span></div>
+        <div class="data-value"><span>Data byte</span><strong>0x{{ toHex(selectedData) }}</strong></div>
+        <input class="data-range" aria-label="Write data value" type="range" min="0" max="255" [ngModel]="selectedData" (ngModelChange)="setData($event)">
+        <div class="data-patterns"><button *ngFor="let pattern of dataPatterns" type="button" [class.selected]="selectedData === pattern.value" (click)="setData(pattern.value)">0x{{ pattern.label }}</button><button type="button" (click)="setData(randomByte())">RND</button></div>
+      </section>
+
+      <section class="control-section operations-section">
+        <div class="section-title"><span class="section-icon operations-icon">⚡</span><span>MEMORY OPERATIONS</span><span class="section-meta">COMMANDS</span></div>
+        <div class="operation-grid">
+          <button class="operation-button read-button" type="button" [disabled]="s.cpuState === 'BUSY'" (click)="read()"><span>↓</span><b>READ</b><small>Fetch byte</small></button>
+          <button class="operation-button write-button" type="button" [disabled]="s.cpuState === 'BUSY'" (click)="write()"><span>↑</span><b>WRITE</b><small>Store byte</small></button>
+        </div>
+        <button class="random-button" type="button" [disabled]="s.cpuState === 'BUSY'" (click)="randomAccess()"><span>⤨</span> Random memory access</button>
+        <div class="burst-config-row"><div><b>Burst read</b><small>Sequential column access</small></div><select [ngModel]="selectedBurstLength" (ngModelChange)="setBurstLength($event)" [disabled]="burstDisabled"><option *ngFor="let option of burstOptions" [value]="option" [disabled]="option > maxBurstLength">{{ option }} words</option></select></div>
+        <button class="burst-button" type="button" [disabled]="s.cpuState === 'BUSY' || burstDisabled" (click)="burstRead()"><span>⇢</span> Execute burst read <small *ngIf="!burstDisabled">up to {{ maxBurstLength }} words</small><small *ngIf="burstDisabled">Unavailable at last column</small></button>
+        <button class="cancel-button" type="button" *ngIf="s.cpuState === 'BUSY'" (click)="s.cancelOperation()">Cancel current operation</button>
+        <div class="inline-feedback" *ngIf="tooltipText">{{ tooltipText }}<button type="button" (click)="tooltipText = ''">×</button></div>
+      </section>
+
+      <section class="control-section banks-section">
+        <div class="section-title"><span class="section-icon bank-icon">▤</span><span>BANK STATUS</span><span class="section-meta">4 BANKS</span></div>
+        <div class="bank-status-grid">
+          <div class="bank-status" *ngFor="let bank of s.banks" [class.bank-active]="bank.isActive"><b>B{{ bank.id }}</b><span>{{ bank.isActive ? 'ACTIVE' : 'IDLE' }}</span><small *ngIf="bank.isActive">ROW {{ bank.activeRow }}</small></div>
+        </div>
+      </section>
+    </aside>
+
+    <div class="left-resizer" *ngIf="!ui.leftPanelCollapsed" (mousedown)="startLeftResize($event)"></div>
+
+    <main class="main-column">
+      <section class="visualization-area" [class.with-bottom-panel]="ui.showBottomPanel">
+        <div class="canvas-toolbar">
+          <div class="canvas-title"><span class="canvas-status-dot" [class.running]="s.isRunning"></span><div><strong>{{ ui.viewMode === 'debugger' ? 'Lifecycle debugger' : ui.viewMode === 'waveform' ? 'Signal waveform monitor' : 'SDRAM architecture' }}</strong><small>{{ ui.viewMode === 'circuit' ? 'Detailed logic · component-level inspection' : ui.viewMode === 'debugger' ? 'Command sequencing and state transitions' : ui.viewMode === 'waveform' ? 'Synchronous signal timing · virtual clock' : 'CPU ↔ Controller ↔ Memory data path' }}</small></div></div>
+          <div class="canvas-tools"><button type="button" (click)="uiStore.zoomOut()" title="Zoom out">−</button><span>{{ ui.zoomLevel }}%</span><button type="button" (click)="uiStore.zoomIn()" title="Zoom in">＋</button><button type="button" (click)="uiStore.resetZoom()" title="Reset zoom">⛶</button><button type="button" (click)="uiStore.toggleBottomPanel()" title="Toggle waveform panel">{{ ui.showBottomPanel ? '⌄' : '⌃' }}</button></div>
+        </div>
+
+        <div class="canvas-viewport" (mousedown)="startCanvasDrag($event)" (wheel)="onCanvasWheel($event)" [class.dragging]="canvasDragging" [class.ctrl-mode]="ui.isCtrlPressed">
+          <div class="canvas-transform" [style.transform]="'translate(' + ui.panOffset.x + 'px,' + ui.panOffset.y + 'px) scale(' + (ui.zoomLevel / 100) + ')'">
+            <svg *ngIf="showMainCircuit" class="architecture-svg" viewBox="0 0 1200 720" role="img" aria-label="Interactive SDRAM memory architecture diagram">
+              <defs>
+                <pattern id="gridPattern" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M 24 0 L 0 0 0 24" fill="none" stroke="currentColor" stroke-opacity=".055" stroke-width="1"/></pattern>
+                <linearGradient id="cpuGradient" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#163b55"/><stop offset="1" stop-color="#10283c"/></linearGradient>
+                <linearGradient id="controllerGradient" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#273459"/><stop offset="1" stop-color="#1c2542"/></linearGradient>
+                <linearGradient id="memoryGradient" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#16463f"/><stop offset="1" stop-color="#10352f"/></linearGradient>
+                <filter id="softGlow"><feGaussianBlur stdDeviation="4" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+                <marker id="arrowAddress" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L0,6 L6,3 z" fill="#60a5fa"/></marker>
+                <marker id="arrowData" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L0,6 L6,3 z" fill="#2dd4bf"/></marker>
+                <marker id="arrowControl" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L0,6 L6,3 z" fill="#c084fc"/></marker>
+              </defs>
+              <rect width="1200" height="720" rx="18" fill="url(#gridPattern)"/>
+              <text x="55" y="55" class="svg-section-label">PROCESSING UNIT</text><text x="440" y="55" class="svg-section-label">CONTROL LOGIC</text><text x="850" y="55" class="svg-section-label">SDRAM DEVICE</text>
+              <path d="M 300 260 H 425" class="bus-line address-line" [class.wire-active]="activeWire('ADDRESS_BUS')" marker-end="url(#arrowAddress)"/><path d="M 300 355 H 425" class="bus-line data-line" [class.wire-active]="activeWire('DATA_BUS')" marker-start="url(#arrowData)" marker-end="url(#arrowData)"/><path d="M 720 310 H 830" class="bus-line control-line" [class.wire-active]="s.controlSignals.CS_N === 0" marker-end="url(#arrowControl)"/><path d="M 720 390 H 830" class="bus-line address-line" [class.wire-active]="activeWire('ADDRESS_BUS')" marker-end="url(#arrowAddress)"/><path d="M 830 480 H 720 V 455 H 300 V 390" class="bus-line data-line reverse-data" [class.wire-active]="s.dataBusAnimation.isActive" marker-end="url(#arrowData)"/>
+              <text x="333" y="246" class="svg-wire-label">ADDRESS BUS · 10 BIT</text><text x="333" y="342" class="svg-wire-label">DATA BUS · 8 BIT</text><text x="744" y="295" class="svg-wire-label">CONTROL BUS</text>
+
+              <g class="svg-block" [class.component-active]="activeComponent('CPU')" (click)="openComponent('CPU')">
+                <rect x="50" y="105" width="250" height="475" rx="14" fill="url(#cpuGradient)" stroke="#3b82f6" stroke-opacity=".65" stroke-width="1.5"/>
+                <rect x="50" y="105" width="250" height="52" rx="14" fill="#1e4c6c"/><path d="M50 143 H300" stroke="#60a5fa" stroke-opacity=".3"/>
+                <text x="72" y="137" class="svg-block-title">CPU INTERFACE</text><text x="278" y="136" text-anchor="end" class="svg-block-code">01</text>
+                <text x="72" y="184" class="svg-label">PROCESSOR STATE</text><rect x="72" y="195" width="206" height="34" rx="7" class="svg-inset"/><text x="87" y="217" class="svg-value" [attr.fill]="s.cpuState === 'BUSY' ? '#fbbf24' : s.cpuState === 'ERROR' ? '#fb7185' : '#6ee7b7'">{{ s.cpuState }}</text><circle cx="261" cy="212" r="5" [attr.fill]="s.cpuState === 'BUSY' ? '#fbbf24' : s.cpuState === 'ERROR' ? '#fb7185' : '#34d399'"/>
+                <text x="72" y="257" class="svg-label">ADDRESS REGISTER</text><rect x="72" y="269" width="206" height="42" rx="7" class="svg-inset"/><text x="87" y="296" class="svg-mono-value">0x{{ toHex(s.addressRegister, 3) }}</text>
+                <text x="72" y="339" class="svg-label">DATA OUTPUT REGISTER</text><rect x="72" y="351" width="206" height="42" rx="7" class="svg-inset"/><text x="87" y="378" class="svg-mono-value">0x{{ toHex(s.dataOutputRegister) }}</text>
+                <text x="72" y="423" class="svg-label">CPU REGISTERS · R0—R7</text>
+                <g *ngFor="let register of s.cpuRegisters; let i = index"><rect [attr.x]="72 + (i % 4) * 52" [attr.y]="435 + registerRowOffset(i)" width="46" height="34" rx="5" class="svg-register"/><text [attr.x]="95 + (i % 4) * 52" [attr.y]="448 + registerRowOffset(i)" text-anchor="middle" class="svg-register-name">R{{ i }}</text><text [attr.x]="95 + (i % 4) * 52" [attr.y]="461 + registerRowOffset(i)" text-anchor="middle" class="svg-register-value">{{ toHex(register) }}</text></g>
+                <text x="72" y="548" class="svg-small-note">BURST {{ s.dataBusAnimation.burstProgress.current }} / {{ s.dataBusAnimation.burstProgress.total }}</text>
+              </g>
+
+              <g class="svg-block" [class.component-active]="activeComponent('CONTROLLER') || activeComponent('FSM')" (click)="openComponent('CONTROLLER')">
+                <rect x="425" y="105" width="295" height="475" rx="14" fill="url(#controllerGradient)" stroke="#818cf8" stroke-opacity=".75" stroke-width="1.5"/>
+                <rect x="425" y="105" width="295" height="52" rx="14" fill="#364579"/><path d="M425 143 H720" stroke="#a5b4fc" stroke-opacity=".35"/>
+                <text x="447" y="137" class="svg-block-title">SDRAM CONTROLLER</text><text x="698" y="136" text-anchor="end" class="svg-block-code">02</text>
+                <text x="447" y="184" class="svg-label">FINITE STATE MACHINE</text><rect x="447" y="195" width="251" height="54" rx="7" class="svg-inset"/><text x="461" y="218" class="svg-fsm-value">{{ s.fsmState }}</text><text x="461" y="237" class="svg-small-note">Current execution state</text>
+                <g class="controller-submodules"><rect x="447" y="270" width="116" height="68" rx="7" class="svg-submodule"/><text x="505" y="292" text-anchor="middle" class="svg-module-title">ADDRESS</text><text x="505" y="311" text-anchor="middle" class="svg-module-title">DECODER</text><text x="505" y="328" text-anchor="middle" class="svg-module-sub">BANK · ROW · COL</text><rect x="580" y="270" width="118" height="68" rx="7" class="svg-submodule"/><text x="639" y="293" text-anchor="middle" class="svg-module-title">TIMING</text><text x="639" y="311" text-anchor="middle" class="svg-module-title">CONTROL</text><text x="639" y="328" text-anchor="middle" class="svg-module-sub">tRCD · CL · tRP</text></g>
+                <text x="447" y="370" class="svg-label">CONTROL SIGNALS</text>
+                <g *ngFor="let signal of ['RAS_N','CAS_N','WE_N','CS_N']; let i = index"><rect [attr.x]="447 + (i % 2) * 128" [attr.y]="382 + signalRowOffset(i)" width="118" height="32" rx="6" class="svg-signal-card"/><circle [attr.cx]="461 + (i % 2) * 128" [attr.cy]="398 + signalRowOffset(i)" r="4" [attr.fill]="getSignalLevel($any(signal)) === 'LOW' ? '#fb7185' : '#4ade80'"/><text [attr.x]="473 + (i % 2) * 128" [attr.y]="402 + signalRowOffset(i)" class="svg-signal-name">{{ signal }}</text><text [attr.x]="554 + (i % 2) * 128" [attr.y]="402 + signalRowOffset(i)" text-anchor="end" class="svg-signal-value">{{ getSignalLevel($any(signal)) }}</text></g>
+                <text x="447" y="485" class="svg-label">AUTO REFRESH ENGINE</text><rect x="447" y="496" width="251" height="45" rx="7" class="svg-inset"/><text x="461" y="515" class="svg-module-title">{{ s.refreshConfig.triggerMethod }} · {{ s.refreshConfig.scheduleMethod }}</text><text x="461" y="531" class="svg-small-note">{{ s.refreshState.totalRefreshesCompleted }} refresh cycles completed</text>
+                <rect x="447" y="551" width="251" height="8" rx="4" fill="#111827"/><rect x="447" y="551" [attr.width]="251 * refreshProgress / 100" height="8" rx="4" fill="#2dd4bf"/>
+              </g>
+
+              <g class="svg-block" [class.component-active]="isMemoryActive" (click)="openComponent('MEMORY')">
+                <rect x="830" y="105" width="320" height="475" rx="14" fill="url(#memoryGradient)" stroke="#34d399" stroke-opacity=".7" stroke-width="1.5"/>
+                <rect x="830" y="105" width="320" height="52" rx="14" fill="#1c6657"/><path d="M830 143 H1150" stroke="#6ee7b7" stroke-opacity=".3"/>
+                <text x="852" y="137" class="svg-block-title">SDRAM MEMORY ARRAY</text><text x="1128" y="136" text-anchor="end" class="svg-block-code">03</text>
+                <text x="852" y="185" class="svg-label">BANK SELECT</text>
+                <g *ngFor="let bank of s.banks"><rect [attr.x]="852 + bank.id * 70" y="197" width="62" height="36" rx="6" [class.svg-bank-selected]="selectedBank === bank.id" [class.svg-bank-active]="bank.isActive" class="svg-bank" (click)="$event.stopPropagation(); setBank(bank.id)"/><text [attr.x]="883 + bank.id * 70" y="220" text-anchor="middle" class="svg-bank-label">B{{ bank.id }}</text></g>
+                <text x="852" y="260" class="svg-label">BANK {{ selectedBank }} · 16 × 16 CELL MATRIX</text>
+                <g *ngFor="let cell of selectedBankCells; trackBy: trackCell"><rect [attr.x]="852 + cell.column * 17" [attr.y]="274 + cell.row * 15" width="13" height="11" rx="2" [attr.fill]="cell.row === selectedRow && cell.column === selectedColumn ? '#fbbf24' : cell.charged ? '#2b8a70' : '#315c56'" [attr.stroke]="cell.row === selectedRow && cell.column === selectedColumn ? '#fde68a' : 'none'" [attr.stroke-width]="1.4" [class.memory-cell-active]="cell.row === s.currentAddress?.row && cell.column === s.currentAddress?.column && s.cpuState === 'BUSY'" (click)="$event.stopPropagation(); selectMemoryCell(cell.row, cell.column)" [attr.title]="'B' + selectedBank + ' R' + cell.row + ' C' + cell.column + ': 0x' + toHex(cell.value)"/></g>
+                <rect x="852" y="522" width="278" height="36" rx="6" class="svg-inset"/><text x="867" y="544" class="svg-small-note">SELECTED CELL</text><text x="1114" y="545" text-anchor="end" class="svg-mono-value">R{{ selectedRow }} / C{{ selectedColumn }} · 0x{{ toHex(selectedMemoryValue) }}</text>
+              </g>
+
+              <g class="svg-wire-legend"><line x1="58" y1="635" x2="98" y2="635" class="address-line"/><text x="108" y="639">Address bus</text><line x1="242" y1="635" x2="282" y2="635" class="data-line"/><text x="292" y="639">Data bus</text><line x1="397" y1="635" x2="437" y2="635" class="control-line"/><text x="447" y="639">Control bus</text><text x="1145" y="639" text-anchor="end" class="svg-small-note">4 BANKS · 16 ROWS · 16 COLUMNS · 1 KB</text></g>
+              <text x="58" y="685" class="svg-footer-note">HOLD CTRL + CLICK A COMPONENT TO INSPECT ITS FUNCTION</text><text x="1145" y="685" text-anchor="end" class="svg-footer-note">VIRTUAL CLOCK {{ s.clockFrequency }} MHz · TICK {{ s.tick }}</text>
+            </svg>
+
+            <section class="debugger-main" *ngIf="ui.viewMode === 'debugger'">
+              <div class="debugger-heading"><div><span class="eyebrow">EXECUTION TRACE</span><h2>Memory access lifecycle</h2><p>Follow every stage of the active SDRAM command.</p></div><div class="debug-state-card"><small>FSM STATE</small><strong>{{ s.fsmState }}</strong><span>Tick {{ s.tick }}</span></div></div>
+              <div class="lifecycle-track"><div class="lifecycle-step" *ngFor="let step of lifecycleSteps; let i = index; trackBy: trackStep" [class.step-completed]="s.completedLifecycleSteps.includes($any(step.key))" [class.step-current]="s.currentLifecycleStep === step.key"><span class="step-number">{{ (i + 1).toString().padStart(2, '0') }}</span><b>{{ step.label }}</b><small>{{ step.code }}</small><i></i></div></div>
+              <div class="debugger-detail-grid"><article class="detail-card"><span class="eyebrow">CURRENT COMMAND</span><h3>{{ s.pendingRequest?.type ?? 'NO REQUEST' }}</h3><p *ngIf="s.currentAddress">Bank {{ s.currentAddress.bank }} · Row {{ s.currentAddress.row }} · Column {{ s.currentAddress.column }}</p><p *ngIf="!s.currentAddress">Waiting for a CPU memory request.</p></article><article class="detail-card"><span class="eyebrow">ADDRESS LATCH</span><h3>0x{{ toHex(s.addressRegister, 3) }}</h3><p>Row latch: {{ s.rowAddressLatch }} · Column counter: {{ s.columnAddressCounter }}</p></article><article class="detail-card"><span class="eyebrow">DATA REGISTERS</span><h3>IN 0x{{ toHex(s.dataInputRegister) }} / OUT 0x{{ toHex(s.dataOutputRegister) }}</h3><p>Last read: {{ s.lastReadData === null ? '—' : '0x' + toHex(s.lastReadData) }}</p></article><article class="detail-card"><span class="eyebrow">WAIT COUNTER</span><h3>{{ s.currentWaitTicks }} ticks</h3><p>Configured tRCD {{ s.timingConfig.tRCD }} · CL {{ s.timingConfig.CL }} · tRP {{ s.timingConfig.tRP }}</p></article></div>
+              <div class="debug-signals"><div class="section-title"><span>CONTROL SIGNAL MONITOR</span></div><div class="debug-signal-grid"><div *ngFor="let key of ['RAS_N','CAS_N','WE_N','CS_N']"><span>{{ key }}</span><b [ngClass]="getSignalClass($any(key))">{{ getSignalLevel($any(key)) }}</b></div></div></div>
+            </section>
+
+            <section class="waveform-main" *ngIf="ui.viewMode === 'waveform'">
+              <div class="wave-main-head"><div><span class="eyebrow">TIMING ANALYSIS</span><h2>SDRAM signal activity</h2><p>Digital logic levels captured on every virtual clock tick.</p></div><div class="wave-meta"><span>LIVE BUFFER</span><strong>{{ s.waveformHistory.length }} <small>/ 500 samples</small></strong></div></div>
+              <div class="wave-main-empty" *ngIf="!visibleWaveform.length"><div class="empty-wave-icon">〽</div><b>Waiting for clock activity</b><span>Start the simulation or single-step the clock to capture waveform samples.</span></div>
+              <div class="wave-main-chart" *ngIf="visibleWaveform.length"><div class="wave-main-row" *ngFor="let signal of waveformSignals; trackBy: trackSignal"><div class="wave-label" [style.color]="signal.color">{{ signal.label }}</div><svg [attr.viewBox]="'0 0 ' + waveWidth + ' 26'" preserveAspectRatio="none"><path [attr.d]="getSignalPath(signal.key)" [attr.stroke]="signal.color" fill="none" stroke-width="2" vector-effect="non-scaling-stroke"/></svg></div></div>
+              <div class="wave-axis"><span *ngIf="visibleWaveform.length">T{{ visibleWaveform[0].tick }}</span><span>VIRTUAL CLOCK →</span><span *ngIf="visibleWaveform.length">T{{ visibleWaveform[visibleWaveform.length - 1].tick }}</span></div>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <div class="bottom-resizer" *ngIf="ui.showBottomPanel" (mousedown)="startBottomResize($event)"></div>
+      <section class="bottom-panel" *ngIf="ui.showBottomPanel" [style.height.px]="ui.bottomPanelHeight">
+        <div class="bottom-panel-header"><div class="bottom-tabs"><button type="button" [class.active]="ui.bottomPanelTab === 'waveform'" (click)="uiStore.setBottomPanelTab('waveform')">〽 Signal waveform</button><button type="button" [class.active]="ui.bottomPanelTab === 'debug'" (click)="uiStore.setBottomPanelTab('debug')">⌕ Debug console</button></div><div class="bottom-meta"><span>{{ s.waveformHistory.length }} samples</span><span class="meta-separator"></span><span>Tick {{ s.tick }}</span><button type="button" (click)="uiStore.toggleBottomPanel()" title="Collapse panel">⌄</button></div></div>
+        <div class="bottom-content" *ngIf="ui.bottomPanelTab === 'waveform'">
+          <div class="bottom-wave-empty" *ngIf="!visibleWaveform.length">No signal samples yet. Press play or step the clock to begin capturing timing data.</div>
+          <div class="bottom-wave-chart" *ngIf="visibleWaveform.length"><div class="bottom-wave-row" *ngFor="let signal of waveformSignals; trackBy: trackSignal"><span [style.color]="signal.color">{{ signal.label }}</span><svg [attr.viewBox]="'0 0 ' + waveWidth + ' 24'" preserveAspectRatio="none"><path [attr.d]="getSignalPath(signal.key)" [attr.stroke]="signal.color" fill="none" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg></div></div>
+        </div>
+        <div class="bottom-content debug-content" *ngIf="ui.bottomPanelTab === 'debug'"><div class="debug-summary"><span class="debug-summary-dot" [class.running]="s.isRunning"></span><b>{{ s.fsmState }}</b><span>CPU {{ s.cpuState }}</span><span>WAIT {{ s.currentWaitTicks }}</span><span>REFRESH {{ s.refreshState.isRefreshing ? 'ACTIVE' : 'IDLE' }}</span></div><div class="debug-event-list"><div *ngFor="let error of s.errors.slice(-5)"><b>T{{ error.tick }}</b><span>{{ error.component ?? 'SYSTEM' }}</span><em>{{ error.message }}</em></div><p *ngIf="!s.errors.length">No warnings or timing violations have been reported.</p></div></div>
+      </section>
+    </main>
+  </div>
+
+  <div class="component-inspector-backdrop" *ngIf="ui.selectedComponent" (click)="uiStore.setSelectedComponent(null)">
+    <aside class="component-inspector" (click)="$event.stopPropagation()"><button class="inspector-close" type="button" (click)="uiStore.setSelectedComponent(null)">×</button><span class="eyebrow">COMPONENT INSPECTOR</span><h2>{{ ui.selectedComponent }}</h2><p>{{ componentDescription(ui.selectedComponent) }}</p><div class="inspector-current"><span>Current simulation state</span><b>{{ ui.selectedComponent === 'CPU' ? s.cpuState : ui.selectedComponent === 'CONTROLLER' ? s.fsmState : ui.selectedComponent === 'MEMORY' ? (isMemoryActive ? 'ACTIVE' : 'STANDBY') : activeComponent(ui.selectedComponent ?? '') ? 'ACTIVE' : 'IDLE' }}</b></div><small>Tick {{ s.tick }} · SDRAM controller simulator</small></aside>
+  </div>
+
+  <div class="modal-backdrop" *ngIf="isRefreshDialogOpen" (click)="isRefreshDialogOpen = false">
+    <section class="refresh-modal" role="dialog" aria-modal="true" aria-labelledby="refresh-title" (click)="$event.stopPropagation()">
+      <div class="modal-heading"><div><span class="eyebrow">MEMORY MAINTENANCE</span><h2 id="refresh-title">Refresh configuration</h2><p>Configure how the controller schedules and signals DRAM refresh cycles.</p></div><button type="button" class="modal-close" (click)="isRefreshDialogOpen = false">×</button></div>
+      <div class="refresh-form-grid">
+        <div class="refresh-field full"><label>Trigger method</label><div class="choice-group"><button type="button" [class.selected]="draftRefreshConfig.triggerMethod === 'RAS_ONLY'" (click)="updateRefreshConfig('triggerMethod', 'RAS_ONLY')">RAS-Only</button><button type="button" [class.selected]="draftRefreshConfig.triggerMethod === 'CBR'" (click)="updateRefreshConfig('triggerMethod', 'CBR')">CBR</button><button type="button" [class.selected]="draftRefreshConfig.triggerMethod === 'HIDDEN'" (click)="updateRefreshConfig('triggerMethod', 'HIDDEN')">Hidden</button></div><small>{{ draftRefreshConfig.triggerMethod === 'RAS_ONLY' ? 'The controller supplies the row address and asserts RAS.' : draftRefreshConfig.triggerMethod === 'CBR' ? 'The controller uses a CAS-before-RAS command sequence and the chip internal counter.' : 'Refresh is piggybacked onto active read cycles; debt may accumulate without reads.' }}</small></div>
+        <div class="refresh-field full"><label>Schedule method</label><div class="choice-group"><button type="button" [class.selected]="draftRefreshConfig.scheduleMethod === 'DISTRIBUTED'" (click)="updateRefreshConfig('scheduleMethod', 'DISTRIBUTED')">Distributed</button><button type="button" [class.selected]="draftRefreshConfig.scheduleMethod === 'BURST'" (click)="updateRefreshConfig('scheduleMethod', 'BURST')">Burst</button></div><small>{{ draftRefreshConfig.scheduleMethod === 'DISTRIBUTED' ? 'Refresh individual rows at evenly spaced intervals.' : 'Refresh all 64 rows consecutively in one longer pause.' }}</small></div>
+        <div class="refresh-field"><label>{{ draftRefreshConfig.scheduleMethod === 'DISTRIBUTED' ? 'Distributed interval (ticks)' : 'Burst period (ticks)' }}</label><input type="number" min="1" [ngModel]="draftRefreshConfig.scheduleMethod === 'DISTRIBUTED' ? draftRefreshConfig.distributedInterval : draftRefreshConfig.burstPeriod" (ngModelChange)="updateRefreshConfig(draftRefreshConfig.scheduleMethod === 'DISTRIBUTED' ? 'distributedInterval' : 'burstPeriod', $event)"></div>
+        <div class="refresh-field"><label>Retention time (ticks)</label><input type="number" min="1" [ngModel]="draftRefreshConfig.retentionTime" (ngModelChange)="updateRefreshConfig('retentionTime', $event)"></div>
+        <div class="refresh-field"><label>tRFC · Refresh cycle time</label><input type="number" min="1" [ngModel]="draftRefreshConfig.tRFC" (ngModelChange)="updateRefreshConfig('tRFC', $event)"></div>
+        <div class="refresh-calculations"><span class="eyebrow">CALCULATED PARAMETERS</span><div><span>Available operating time</span><b>{{ refreshTimings.slackTime }} ticks</b></div><div><span>Refresh overhead</span><b>{{ refreshTimings.refreshOverhead | number:'1.1-1' }}%</b></div><div><span>Max burst reads in slack</span><b>{{ refreshTimings.maxBurstReadsInSlack }}</b></div><div><span>Safety margin</span><b>{{ refreshTimings.safetyMargin }} ticks</b></div></div>
+      </div>
+      <div class="validation-list errors" *ngIf="refreshErrors.length"><b>Configuration errors</b><p *ngFor="let error of refreshErrors">{{ error }}</p></div>
+      <div class="validation-list warnings" *ngIf="refreshWarnings.length"><b>Warnings</b><p *ngFor="let warning of refreshWarnings">{{ warning }}</p></div>
+      <div class="modal-footer"><span>Configuration can only be changed at tick 0.</span><div><button type="button" class="secondary-action" (click)="isRefreshDialogOpen = false">Cancel</button><button type="button" class="primary-action" (click)="saveRefreshConfig()" [disabled]="refreshErrors.length > 0">Save configuration</button></div></div>
+    </section>
+  </div>
+</div>
